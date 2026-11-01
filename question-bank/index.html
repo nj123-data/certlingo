@@ -378,6 +378,7 @@
                 provider: 'AWS',
                 title: 'AWS Certified Solutions Architect – Associate',
                 code: 'SAA-C03',
+                category: 'AWS-SAA-C03',   // must match `category` column in DB
                 totalQuestions: 50,
                 iconClass: 'fa-brands fa-aws text-amber-400',
                 borderColor: 'border-amber-500/30',
@@ -388,6 +389,7 @@
                 provider: 'Azure',
                 title: 'Microsoft Certified: Azure Data Engineer / Fabric',
                 code: 'DP-600',
+                category: 'DP-600',         // must match `category` column in DB
                 totalQuestions: 50,
                 iconClass: 'fa-brands fa-microsoft text-sky-400',
                 borderColor: 'border-sky-500/30',
@@ -398,6 +400,7 @@
                 provider: 'GCP',
                 title: 'Google Cloud Certified: Associate Cloud Engineer',
                 code: 'GCP-ACE',
+                category: 'GCP-ACE',        // must match `category` column in DB
                 totalQuestions: 50,
                 iconClass: 'fa-brands fa-google text-emerald-400',
                 borderColor: 'border-emerald-500/30',
@@ -685,7 +688,7 @@
                 document.getElementById('q-options').innerHTML = '';
 
                 try {
-                    this.questions = await this.loadQuestionsFromDB(this.currentExam.provider);
+                    this.questions = await this.loadQuestionsFromDB(this.currentExam.category);
                 } catch (err) {
                     console.warn('DB load failed, falling back to generated questions:', err);
                     // Fallback to generated questions if backend is offline
@@ -706,12 +709,32 @@
                 this.loadQuestion(0);
             }
 
-            async loadQuestionsFromDB(provider) {
-                const API = 'https://certlingo.onrender.com';
-                const res  = await fetch(`${API}/api/questions?limit=200`);
-                if (!res.ok) throw new Error(`API error ${res.status}`);
-                const data = await res.json();
+            async loadQuestionsFromDB(category) {
+                const API = window.CERTLINGO_API_URL || 'https://certlingo.onrender.com';
+                const url = `${API}/api/questions?limit=200${category ? '&category=' + encodeURIComponent(category) : ''}`;
 
+                let res;
+                for (let attempt = 0; attempt < 2; attempt++) {
+                    try {
+                        res = await fetch(url, { signal: AbortSignal.timeout(12000) });
+                        if (res.ok) break;
+                        // Non-2xx response — no point retrying
+                        throw new Error(`API error ${res.status}`);
+                    } catch (err) {
+                        if (attempt === 0) {
+                            // First failure — likely a Render cold start; wait and retry
+                            console.warn('API attempt 1 failed, retrying after 5s…', err.message);
+                            document.getElementById('q-text').innerText = 'Waking up server… retrying in 5 s';
+                            await new Promise(r => setTimeout(r, 5000));
+                        } else {
+                            throw err;  // Second failure — propagate to caller's catch
+                        }
+                    }
+                }
+
+                if (!res || !res.ok) throw new Error(`API error ${res?.status}`);
+
+                const data = await res.json();
                 if (!data.questions || data.questions.length === 0) {
                     throw new Error('No questions in database');
                 }
@@ -721,11 +744,11 @@
                     const opts = [q.option_A, q.option_B, q.option_C, q.option_D]
                         .filter(Boolean);
 
-                    // Find which index is the correct option (A=0, B=1, C=2, D=3)
+                    // correct_option is a single letter: A, B, C, or D
                     const correctLetter = (q.correct_option || '').trim().toUpperCase().replace('OPTION_', '');
                     const correctIndex  = ['A','B','C','D'].indexOf(correctLetter);
 
-                    // Pick the explanation for the correct option
+                    // Pick the per-option explanation for the correct answer
                     const expKey = `explanation_option_${correctLetter}`;
                     const explanation = q[expKey] || q.explanation_option_A || '';
 
