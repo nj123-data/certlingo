@@ -27,6 +27,9 @@ SQL_TRUST_SERVER_CERTIFICATE = "yes"
 TESSERACT_CMD = os.getenv("TESSERACT_CMD", r"C:\Program Files\Tesseract-OCR\tesseract.exe")
 OCR_LANGUAGE  = "eng"
 
+# ── ffmpeg (used for YouTube frame sampling) ───────────────
+FFMPEG_CMD = os.getenv("FFMPEG_CMD", "")  # blank = find ffmpeg on PATH
+
 # ── Gemini ─────────────────────────────────────────────────
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 

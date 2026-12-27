@@ -3,12 +3,15 @@
 import csv
 import io
 import shutil
+import tempfile
 import threading
 import traceback
+from pathlib import Path
 
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
 from config import PHOTOS_DIR, OUTPUT_DIR
 from jobs import create_job, get_job, update_job, RUNNING, DONE, FAILED
@@ -330,6 +333,62 @@ def _run_ocr_only(job_id: str) -> None:
         tb = traceback.format_exc()
         print(f"[ocr] Job {job_id} FAILED:\n{tb}")
         update_job(job_id, status=FAILED, message=str(exc), error=tb)
+
+
+# ── YouTube → screenshots ──────────────────────────────────
+class YouTubeRequest(BaseModel):
+    url: str
+    interval_secs: float = Field(default=2, ge=1, le=300)
+
+
+@app.post("/api/youtube")
+def start_youtube(body: YouTubeRequest):
+    from youtube_frames import is_youtube_url
+
+    if not is_youtube_url(body.url):
+        raise HTTPException(status_code=400, detail="Please paste a youtube.com or youtu.be link.")
+
+    job_id = create_job("youtube")
+    threading.Thread(
+        target=_run_youtube,
+        args=(job_id, body.url.strip(), body.interval_secs),
+        daemon=True,
+    ).start()
+    return {"job_id": job_id}
+
+
+def _run_youtube(job_id: str, url: str, interval_secs: float) -> None:
+    temp_dir = Path(tempfile.mkdtemp(prefix="certlingo-yt-"))
+    try:
+        from youtube_frames import download_video, extract_frames
+
+        update_job(job_id, status=RUNNING, progress=5, message="Downloading video from YouTube...")
+        video_path = download_video(url, temp_dir)
+
+        # Only replace the old screenshots once the download has succeeded.
+        update_job(job_id, progress=30, message="Extracting frames with ffmpeg...")
+        if PHOTOS_DIR.exists():
+            shutil.rmtree(PHOTOS_DIR)
+        PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
+
+        saved = extract_frames(video_path, PHOTOS_DIR, interval_secs)
+
+        update_job(
+            job_id,
+            status=DONE,
+            progress=100,
+            message=f"Saved {len(saved)} screenshots every {interval_secs:g}s",
+            result={"saved": saved, "total": len(saved), "interval_secs": interval_secs},
+        )
+        print(f"[youtube] Job {job_id} complete — {len(saved)} frames")
+
+    except Exception as exc:
+        tb = traceback.format_exc()
+        print(f"[youtube] Job {job_id} FAILED:\n{tb}")
+        update_job(job_id, status=FAILED, message=str(exc), error=tb)
+
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
 
 
 # ── Job status ─────────────────────────────────────────────

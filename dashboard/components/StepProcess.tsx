@@ -100,6 +100,8 @@ export default function StepProcess({
       const res  = await fetch(`${API}/api/screenshots`);
       const data = await res.json();
       setBackendFiles(data.screenshots ?? []);
+      // Frames already on the backend (e.g. from a YouTube import) count as Step 1 done
+      if ((data.screenshots ?? []).length > 0) setUploadDone(true);
     } catch {
       // non-fatal
     }
