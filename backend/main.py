@@ -3,14 +3,17 @@
 import csv
 import io
 import shutil
+import tempfile
 import threading
 import traceback
+from pathlib import Path
 
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
 
-from config import PHOTOS_DIR, OUTPUT_DIR
+from config import PHOTOS_DIR, OUTPUT_DIR, QUESTIONS_TABLE
 from jobs import create_job, get_job, update_job, RUNNING, DONE, FAILED
 
 # ── App ────────────────────────────────────────────────────
@@ -27,6 +30,8 @@ app.add_middleware(
         "https://certlingo-nu.vercel.app",
         "https://certlingo-question-bank.vercel.app",
     ],
+    # Any localhost port (3000, 3002, ...) and any *.vercel.app deployment
+    allow_origin_regex=r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$|^https://([a-z0-9-]+\.)*vercel\.app$",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -72,43 +77,51 @@ def get_db_connection():
         return conn, "sqlserver"
 
 
+QUESTION_COLUMNS = [
+    "source_image", "raw_ocr", "category", "question_number", "question_text",
+    '"option_A"', '"option_B"', '"option_C"', '"option_D"', '"option_E"',
+    "correct_option",
+    '"explanation_option_A"', '"explanation_option_B"', '"explanation_option_C"',
+    '"explanation_option_D"', '"explanation_option_E"',
+]
+
+
 def ensure_table(cursor, dialect: str):
-    """Create the questions table if it does not exist."""
+    """Create the questions table if it does not exist. Matches the Supabase schema."""
     if dialect == "postgres":
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS questions (
-                id                   SERIAL PRIMARY KEY,
+        cursor.execute(f"""
+            CREATE TABLE IF NOT EXISTS {QUESTIONS_TABLE} (
                 source_image         TEXT,
                 raw_ocr              TEXT,
-                question_number      TEXT,
-                question_text        TEXT,
-                option_A             TEXT,
-                option_B             TEXT,
-                option_C             TEXT,
-                option_D             TEXT,
-                option_E             TEXT,
-                correct_option       TEXT,
-                explanation_option_A TEXT,
-                explanation_option_B TEXT,
-                explanation_option_C TEXT,
-                explanation_option_D TEXT,
-                explanation_option_E TEXT,
                 category             TEXT,
-                created_at           TIMESTAMPTZ DEFAULT NOW()
+                question_number      BIGINT,
+                question_text        TEXT,
+                "option_A"           TEXT,
+                "option_B"           TEXT,
+                "option_C"           TEXT,
+                "option_D"           TEXT,
+                "option_E"           TEXT,
+                correct_option       TEXT,
+                "explanation_option_A" TEXT,
+                "explanation_option_B" TEXT,
+                "explanation_option_C" TEXT,
+                "explanation_option_D" TEXT,
+                "explanation_option_E" TEXT
             )
         """)
     else:
-        cursor.execute("""
+        cursor.execute(f"""
             IF NOT EXISTS (
                 SELECT * FROM sys.objects
-                WHERE object_id = OBJECT_ID(N'[dbo].[questions]')
+                WHERE object_id = OBJECT_ID(N'[dbo].[{QUESTIONS_TABLE}]')
                   AND type = N'U'
             )
             BEGIN
-                CREATE TABLE questions (
+                CREATE TABLE {QUESTIONS_TABLE} (
                     id                   INT IDENTITY(1,1) PRIMARY KEY,
                     source_image         NVARCHAR(500),
                     raw_ocr              NVARCHAR(MAX),
+                    category             NVARCHAR(255),
                     question_number      NVARCHAR(50),
                     question_text        NVARCHAR(MAX),
                     option_A             NVARCHAR(MAX),
@@ -122,7 +135,6 @@ def ensure_table(cursor, dialect: str):
                     explanation_option_C NVARCHAR(MAX),
                     explanation_option_D NVARCHAR(MAX),
                     explanation_option_E NVARCHAR(MAX),
-                    category             NVARCHAR(255),
                     created_at           DATETIME2 DEFAULT GETUTCDATE()
                 )
             END
@@ -132,6 +144,11 @@ def ensure_table(cursor, dialect: str):
 def placeholder(dialect: str) -> str:
     """Return the correct SQL placeholder for the dialect."""
     return "%s" if dialect == "postgres" else "?"
+
+
+def to_int_or_none(value):
+    text = str(value or "").strip()
+    return int(text) if text.isdigit() else None
 
 
 # ── Health ─────────────────────────────────────────────────
@@ -332,6 +349,62 @@ def _run_ocr_only(job_id: str) -> None:
         update_job(job_id, status=FAILED, message=str(exc), error=tb)
 
 
+# ── YouTube → screenshots ──────────────────────────────────
+class YouTubeRequest(BaseModel):
+    url: str
+    interval_secs: float = Field(default=2, ge=1, le=300)
+
+
+@app.post("/api/youtube")
+def start_youtube(body: YouTubeRequest):
+    from youtube_frames import is_youtube_url
+
+    if not is_youtube_url(body.url):
+        raise HTTPException(status_code=400, detail="Please paste a youtube.com or youtu.be link.")
+
+    job_id = create_job("youtube")
+    threading.Thread(
+        target=_run_youtube,
+        args=(job_id, body.url.strip(), body.interval_secs),
+        daemon=True,
+    ).start()
+    return {"job_id": job_id}
+
+
+def _run_youtube(job_id: str, url: str, interval_secs: float) -> None:
+    temp_dir = Path(tempfile.mkdtemp(prefix="certlingo-yt-"))
+    try:
+        from youtube_frames import download_video, extract_frames
+
+        update_job(job_id, status=RUNNING, progress=5, message="Downloading video from YouTube...")
+        video_path = download_video(url, temp_dir)
+
+        # Only replace the old screenshots once the download has succeeded.
+        update_job(job_id, progress=30, message="Extracting frames with ffmpeg...")
+        if PHOTOS_DIR.exists():
+            shutil.rmtree(PHOTOS_DIR)
+        PHOTOS_DIR.mkdir(parents=True, exist_ok=True)
+
+        saved = extract_frames(video_path, PHOTOS_DIR, interval_secs)
+
+        update_job(
+            job_id,
+            status=DONE,
+            progress=100,
+            message=f"Saved {len(saved)} screenshots every {interval_secs:g}s",
+            result={"saved": saved, "total": len(saved), "interval_secs": interval_secs},
+        )
+        print(f"[youtube] Job {job_id} complete — {len(saved)} frames")
+
+    except Exception as exc:
+        tb = traceback.format_exc()
+        print(f"[youtube] Job {job_id} FAILED:\n{tb}")
+        update_job(job_id, status=FAILED, message=str(exc), error=tb)
+
+    finally:
+        shutil.rmtree(temp_dir, ignore_errors=True)
+
+
 # ── Job status ─────────────────────────────────────────────
 @app.get("/api/jobs/{job_id}")
 def job_status(job_id: str):
@@ -395,17 +468,12 @@ async def upload_csv(file: UploadFile = File(...), category: str = ""):
 # ── Load questions into DB ─────────────────────────────────
 @app.post("/api/load")
 def load_questions(category: str = None):
-    """
-    Read the latest CSV and insert rows into Postgres (Supabase)
-    or SQL Server depending on the environment.
-    """
-    # 1. Find latest CSV
+    """Read the latest CSV and insert its rows into the questions table."""
     csvs = sorted(OUTPUT_DIR.glob("*.csv"), key=lambda p: p.stat().st_mtime, reverse=True)
     if not csvs:
         raise HTTPException(status_code=400, detail="No CSV found. Complete Step 2 first.")
     latest_csv = csvs[0]
 
-    # 2. Read rows
     rows = []
     with latest_csv.open(encoding="utf-8-sig") as f:
         for row in csv.DictReader(f):
@@ -413,32 +481,23 @@ def load_questions(category: str = None):
     if not rows:
         raise HTTPException(status_code=400, detail="CSV is empty.")
 
-    # 3. Connect
     try:
         conn, dialect = get_db_connection()
-        cursor        = conn.cursor()
+        cursor = conn.cursor()
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"Cannot connect to database: {exc}")
 
-    # 4. Ensure table exists
     ensure_table(cursor, dialect)
     conn.commit()
 
-    # 5. Insert rows
     ph = placeholder(dialect)
-    INSERT_SQL = f"""
-        INSERT INTO questions (
-            source_image, raw_ocr, question_number, question_text,
-            option_A, option_B, option_C, option_D, option_E,
-            correct_option,
-            explanation_option_A, explanation_option_B,
-            explanation_option_C, explanation_option_D, explanation_option_E,
-            category
-        ) VALUES ({ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph},{ph})
-    """
+    INSERT_SQL = (
+        f"INSERT INTO {QUESTIONS_TABLE} ({', '.join(QUESTION_COLUMNS)}) "
+        f"VALUES ({', '.join([ph] * len(QUESTION_COLUMNS))})"
+    )
 
     inserted = skipped = failed = 0
-    details  = []
+    details = []
 
     for i, row in enumerate(rows, 1):
         q_text = (row.get("question_text") or "").strip()
@@ -449,7 +508,7 @@ def load_questions(category: str = None):
             continue
 
         cursor.execute(
-            f"SELECT COUNT(*) FROM questions WHERE question_text = {ph}",
+            f"SELECT COUNT(*) FROM {QUESTIONS_TABLE} WHERE question_text = {ph}",
             (q_text,),
         )
         if cursor.fetchone()[0] > 0:
@@ -459,35 +518,37 @@ def load_questions(category: str = None):
 
         try:
             cursor.execute(INSERT_SQL, (
-                row.get("source_image")         or None,
-                row.get("raw_ocr")              or None,
-                row.get("question_number")      or None,
+                row.get("source_image") or None,
+                row.get("raw_ocr") or None,
+                category or row.get("category") or None,
+                to_int_or_none(row.get("question_number")),
                 q_text,
-                row.get("option_A")             or None,
-                row.get("option_B")             or None,
-                row.get("option_C")             or None,
-                row.get("option_D")             or None,
-                row.get("option_E")             or None,
-                row.get("correct_option")       or None,
+                row.get("option_A") or None,
+                row.get("option_B") or None,
+                row.get("option_C") or None,
+                row.get("option_D") or None,
+                row.get("option_E") or None,
+                row.get("correct_option") or None,
                 row.get("explanation_option_A") or None,
                 row.get("explanation_option_B") or None,
                 row.get("explanation_option_C") or None,
                 row.get("explanation_option_D") or None,
                 row.get("explanation_option_E") or None,
-                category or row.get("category") or None,
             ))
+            conn.commit()  # commit per row so one bad row cannot block the rest
             inserted += 1
             details.append({"row": i, "status": "inserted"})
         except Exception as exc:
+            conn.rollback()
             failed += 1
             details.append({"row": i, "status": "failed", "reason": str(exc)})
 
-    conn.commit()
     cursor.close()
     conn.close()
 
     return {
         "csv":      latest_csv.name,
+        "table":    QUESTIONS_TABLE,
         "total":    len(rows),
         "inserted": inserted,
         "skipped":  skipped,
@@ -501,11 +562,11 @@ def load_questions(category: str = None):
 def db_status():
     try:
         conn, dialect = get_db_connection()
-        cursor        = conn.cursor()
-        cursor.execute("SELECT COUNT(*) FROM questions")
+        cursor = conn.cursor()
+        cursor.execute(f"SELECT COUNT(*) FROM {QUESTIONS_TABLE}")
         count = cursor.fetchone()[0]
         conn.close()
-        return {"connected": True, "dialect": dialect, "question_count": count}
+        return {"connected": True, "dialect": dialect, "table": QUESTIONS_TABLE, "question_count": count}
     except Exception as exc:
         return {"connected": False, "error": str(exc)}
 
@@ -515,48 +576,35 @@ def db_status():
 def get_questions(category: str = None, limit: int = 200, offset: int = 0):
     try:
         conn, dialect = get_db_connection()
-        cursor        = conn.cursor()
+        cursor = conn.cursor()
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"DB unavailable: {exc}")
 
     ph = placeholder(dialect)
+    where = f"WHERE category = {ph}" if category else ""
+    where_params = [category] if category else []
 
     if dialect == "postgres":
-        if category:
-            cursor.execute(
-                f"SELECT * FROM questions WHERE category = {ph} ORDER BY id LIMIT {ph} OFFSET {ph}",
-                (category, limit, offset),
-            )
-        else:
-            cursor.execute(
-                f"SELECT * FROM questions ORDER BY id LIMIT {ph} OFFSET {ph}",
-                (limit, offset),
-            )
+        order = "ORDER BY question_number NULLS LAST, question_text"
+        page = f"LIMIT {ph} OFFSET {ph}"
+        page_params = [limit, offset]
     else:
-        if category:
-            cursor.execute(
-                f"SELECT * FROM questions WHERE category = {ph} ORDER BY id OFFSET {ph} ROWS FETCH NEXT {ph} ROWS ONLY",
-                (category, offset, limit),
-            )
-        else:
-            cursor.execute(
-                f"SELECT * FROM questions ORDER BY id OFFSET {ph} ROWS FETCH NEXT {ph} ROWS ONLY",
-                (offset, limit),
-            )
+        order = "ORDER BY id"
+        page = f"OFFSET {ph} ROWS FETCH NEXT {ph} ROWS ONLY"
+        page_params = [offset, limit]
 
+    cursor.execute(
+        f"SELECT * FROM {QUESTIONS_TABLE} {where} {order} {page}",
+        tuple(where_params + page_params),
+    )
     columns = [col[0] for col in cursor.description]
-    rows    = [dict(zip(columns, row)) for row in cursor.fetchall()]
+    rows = [dict(zip(columns, row)) for row in cursor.fetchall()]
 
     for row in rows:
         if row.get("created_at"):
             row["created_at"] = str(row["created_at"])
 
-    if category:
-        cursor.execute(
-            f"SELECT COUNT(*) FROM questions WHERE category = {ph}", (category,)
-        )
-    else:
-        cursor.execute("SELECT COUNT(*) FROM questions")
+    cursor.execute(f"SELECT COUNT(*) FROM {QUESTIONS_TABLE} {where}", tuple(where_params))
     total = cursor.fetchone()[0]
 
     conn.close()

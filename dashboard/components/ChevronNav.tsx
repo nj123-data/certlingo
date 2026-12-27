@@ -47,8 +47,9 @@ export default function ChevronNav({
       <div className="flex items-stretch">
         {steps.map((step, index) => {
           const isLast = index === steps.length - 1;
-          const isClickable =
-            step.status === "done" || step.id === currentStep;
+          // Every step can be opened directly, e.g. to run Step 2 on frames
+          // that are already on the backend.
+          const isClickable = true;
 
           return (
             <div key={step.id} className="flex items-stretch flex-1 min-w-0">
@@ -56,7 +57,7 @@ export default function ChevronNav({
               {/* Chevron card */}
               <button
                 onClick={() => isClickable && onStepClick(step.id)}
-                disabled={!isClickable && step.status === "idle"}
+                disabled={false}
                 className={`
                   relative flex items-center gap-3 px-4 py-4 w-full
                   border-2 rounded-none transition-all duration-200

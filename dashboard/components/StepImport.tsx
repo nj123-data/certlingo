@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import JSZip from "jszip";
 import { StepStatus } from "./ChevronNav";
+import { API_BASE, describeError } from "./backendError";
 
 interface StepImportProps {
   onStatusChange: (status: StepStatus) => void;
@@ -16,9 +17,23 @@ export interface ScreenshotResult {
   url: string;
 }
 
+type Source = "file" | "youtube";
+
+interface BackendJob {
+  id: string;
+  status: string;
+  progress: number;
+  message: string;
+  result: { total?: number } | null;
+  error: string | null;
+}
+
 const MAX_WIDTH = 1280;
 const JPEG_QUALITY = 0.85;
-const API = "http://localhost:8000";
+const API = API_BASE;
+const DEFAULT_INTERVAL_SECS = 2;
+const MIN_INTERVAL_SECS = 1;
+const MAX_INTERVAL_SECS = 300;
 
 function formatTime(seconds: number) {
   const s = Math.floor(seconds);
@@ -60,25 +75,94 @@ function sanitiseFilename(name: string): string {
   return clean.replace(/-+/g, "-").replace(/^-|-$/g, "");
 }
 
+function clampInterval(value: number) {
+  if (!Number.isFinite(value)) return DEFAULT_INTERVAL_SECS;
+  return Math.min(MAX_INTERVAL_SECS, Math.max(MIN_INTERVAL_SECS, value));
+}
+
 export default function StepImport({
   onStatusChange,
   onComplete,
 }: StepImportProps) {
-  const [file, setFile] = useState<File | null>(null);
-  const [intervalSecs, setIntervalSecs] = useState(90);
-  const [screenshots, setScreenshots] = useState<ScreenshotResult[]>([]);
+  // ── Shared state ─────────────────────────────────────────
+  const [source, setSource] = useState<Source>("youtube");
+  const [intervalSecs, setIntervalSecs] = useState(DEFAULT_INTERVAL_SECS);
   const [progress, setProgress] = useState(0);
-  const [status, setStatus] = useState("Choose a video file to begin.");
+  const [status, setStatus] = useState("Paste a YouTube link to begin.");
+  const [error, setError] = useState("");
+
+  // ── File mode state ──────────────────────────────────────
+  const [file, setFile] = useState<File | null>(null);
+  const [screenshots, setScreenshots] = useState<ScreenshotResult[]>([]);
   const [running, setRunning] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [uploadDone, setUploadDone] = useState(false);
   const [elapsed, setElapsed] = useState<number | null>(null);
   const [duration, setDuration] = useState<number | null>(null);
-  const [error, setError] = useState("");
   const cancelRef = useRef(false);
 
-  // ── Extraction ───────────────────────────────────────────
+  // ── YouTube mode state ───────────────────────────────────
+  const [youtubeUrl, setYoutubeUrl] = useState("");
+  const [ytRunning, setYtRunning] = useState(false);
+  const [ytDone, setYtDone] = useState(false);
+  const [ytCount, setYtCount] = useState(0);
+
+  const busy = running || uploading || ytRunning;
+
+  // ── YouTube: start job and poll until finished ───────────
+  async function pollJob(jobId: string): Promise<BackendJob> {
+    while (true) {
+      const res = await fetch(`${API}/api/jobs/${jobId}`);
+      if (!res.ok) throw new Error(`Job lookup failed (${res.status}). Is the backend still running?`);
+      const job: BackendJob = await res.json();
+      setProgress(job.progress ?? 0);
+      setStatus(job.message || "Working...");
+      if (job.status === "done" || job.status === "failed") return job;
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+  }
+
+  async function fetchFromYouTube() {
+    const url = youtubeUrl.trim();
+    if (!url || busy) return;
+
+    setYtRunning(true);
+    setYtDone(false);
+    setYtCount(0);
+    setProgress(0);
+    setError("");
+    setStatus("Starting YouTube download...");
+    onStatusChange("active");
+
+    try {
+      const res = await fetch(`${API}/api/youtube`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url, interval_secs: intervalSecs }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail ?? `Request failed (${res.status})`);
+
+      const job = await pollJob(data.job_id);
+      if (job.status === "failed") throw new Error(job.message || "YouTube extraction failed.");
+
+      const total = job.result?.total ?? 0;
+      setProgress(100);
+      setYtCount(total);
+      setYtDone(true);
+      setStatus(`✓ ${total} screenshots saved to backend`);
+      onStatusChange("done");
+    } catch (err) {
+      setError(describeError(err, "YouTube extraction failed."));
+      setStatus("YouTube extraction failed.");
+      onStatusChange("error");
+    } finally {
+      setYtRunning(false);
+    }
+  }
+
+  // ── File mode: browser extraction ────────────────────────
   async function extract() {
     if (!file || running) return;
 
@@ -97,8 +181,7 @@ export default function StepImport({
     const newScreenshots: ScreenshotResult[] = [];
 
     try {
-      const { Input, BlobSource, ALL_FORMATS, CanvasSink } =
-        await import("mediabunny");
+      const { Input, BlobSource, ALL_FORMATS, CanvasSink } = await import("mediabunny");
 
       const input = new Input({
         source: new BlobSource(file),
@@ -122,9 +205,7 @@ export default function StepImport({
         timestamps.push(t);
       }
 
-      setStatus(
-        `Extracting ${timestamps.length} frames at ${intervalSecs}s intervals...`
-      );
+      setStatus(`Extracting ${timestamps.length} frames at ${intervalSecs}s intervals...`);
 
       let completed = 0;
 
@@ -146,9 +227,7 @@ export default function StepImport({
         setProgress(Math.round((completed / timestamps.length) * 100));
 
         if (completed % 5 === 0 || completed === timestamps.length) {
-          setStatus(
-            `Captured ${newScreenshots.length} of ${timestamps.length} frames`
-          );
+          setStatus(`Captured ${newScreenshots.length} of ${timestamps.length} frames`);
           await new Promise<void>((r) => requestAnimationFrame(() => r()));
         }
       }
@@ -169,7 +248,7 @@ export default function StepImport({
       }
     } catch (err) {
       newScreenshots.forEach((s) => URL.revokeObjectURL(s.url));
-      setError(err instanceof Error ? err.message : "Processing failed.");
+      setError(describeError(err, "Processing failed."));
       setStatus("Extraction failed.");
       onStatusChange("error");
     } finally {
@@ -177,7 +256,7 @@ export default function StepImport({
     }
   }
 
-  // ── Upload ───────────────────────────────────────────────
+  // ── File mode: upload to backend ─────────────────────────
   async function uploadToBackend(shots: ScreenshotResult[]) {
     if (!shots.length) return;
 
@@ -186,17 +265,11 @@ export default function StepImport({
     setError("");
 
     try {
-      // 1 — clear previous session
-      const clearRes = await fetch(`${API}/api/screenshots/clear`, {
-        method: "POST",
-      });
-      if (!clearRes.ok) {
-        throw new Error(`Clear failed with status ${clearRes.status}`);
-      }
+      const clearRes = await fetch(`${API}/api/screenshots/clear`, { method: "POST" });
+      if (!clearRes.ok) throw new Error(`Clear failed with status ${clearRes.status}`);
 
       setUploadProgress(10);
 
-      // 2 — build form and upload all at once
       const form = new FormData();
       for (const shot of shots) {
         form.append("files", shot.blob, shot.filename);
@@ -220,7 +293,7 @@ export default function StepImport({
       setUploadDone(true);
       setStatus(`✓ ${savedCount} screenshots saved to backend`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Upload failed.");
+      setError(describeError(err, "Upload failed."));
     } finally {
       setUploading(false);
     }
@@ -251,7 +324,7 @@ export default function StepImport({
 
   // ── Reset ────────────────────────────────────────────────
   function reset() {
-    if (running || uploading) return;
+    if (busy) return;
     screenshots.forEach((s) => URL.revokeObjectURL(s.url));
     setScreenshots([]);
     setFile(null);
@@ -261,7 +334,19 @@ export default function StepImport({
     setElapsed(null);
     setDuration(null);
     setError("");
-    setStatus("Choose a video file to begin.");
+    setYtDone(false);
+    setYtCount(0);
+    setStatus(source === "youtube" ? "Paste a YouTube link to begin." : "Choose a video file to begin.");
+    onStatusChange("idle");
+  }
+
+  function switchSource(next: Source) {
+    if (busy || next === source) return;
+    setSource(next);
+    setError("");
+    setProgress(0);
+    setYtDone(false);
+    setStatus(next === "youtube" ? "Paste a YouTube link to begin." : "Choose a video file to begin.");
     onStatusChange("idle");
   }
 
@@ -271,114 +356,191 @@ export default function StepImport({
 
       {/* Controls card */}
       <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-        <h3 className="text-sm font-bold text-slate-500 uppercase tracking-widest mb-4">
-          Video Source
-        </h3>
+        <div className="flex items-center justify-between mb-4">
+          <h3 className="text-sm font-bold text-slate-500 uppercase tracking-widest">
+            Video Source
+          </h3>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
-          {/* File picker */}
-          <div className="md:col-span-2">
-            <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-              Select MP4 file
-            </label>
-            <input
-              type="file"
-              accept="video/*,.mkv"
-              disabled={running || uploading}
-              className="block w-full text-sm text-slate-500 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200 disabled:opacity-50 cursor-pointer"
-              onChange={(e) => {
-                const f = e.target.files?.[0] ?? null;
-                screenshots.forEach((s) => URL.revokeObjectURL(s.url));
-                setScreenshots([]);
-                setElapsed(null);
-                setDuration(null);
-                setError("");
-                setProgress(0);
-                setUploadProgress(0);
-                setUploadDone(false);
-                setFile(f);
-              }}
-            />
-            {file && (
-              <p className="mt-2 text-xs text-slate-400">
-                {file.name}&nbsp;·&nbsp;
-                {(file.size / (1024 * 1024)).toFixed(1)} MB
-              </p>
-            )}
-          </div>
-
-          {/* Interval */}
-          <div>
-            <label className="block text-sm font-semibold text-slate-700 mb-1.5">
-              Interval (seconds)
-            </label>
-            <div className="flex items-center gap-2">
-              <input
-                type="number"
-                min={5}
-                max={300}
-                value={intervalSecs}
-                disabled={running || uploading}
-                onChange={(e) => setIntervalSecs(Number(e.target.value))}
-                className="w-24 px-3 py-2 rounded-lg border border-slate-200 text-sm font-mono font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-900/30 disabled:opacity-50"
-              />
-              <span className="text-xs text-slate-400">default 90s</span>
-            </div>
+          {/* Source toggle */}
+          <div className="inline-flex rounded-lg border border-slate-200 p-0.5 bg-slate-50">
+            {(["youtube", "file"] as Source[]).map((s) => (
+              <button
+                key={s}
+                type="button"
+                onClick={() => switchSource(s)}
+                disabled={busy}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors disabled:opacity-50 ${
+                  source === s
+                    ? "bg-white text-slate-800 shadow-sm"
+                    : "text-slate-500 hover:text-slate-700"
+                }`}
+              >
+                {s === "youtube" ? "YouTube link" : "Video file"}
+              </button>
+            ))}
           </div>
         </div>
 
+        {/* Skip ahead: Step 2 works on whatever frames are already on the backend */}
+        <div className="-mt-2 mb-4 flex justify-end">
+          <button
+            type="button"
+            onClick={() => onComplete([])}
+            className="text-xs font-semibold text-[#1e3a5f] hover:underline"
+          >
+            Skip to Step 2 →
+          </button>
+        </div>
+
+        {source === "youtube" ? (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+            <div className="md:col-span-2">
+              <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                YouTube URL
+              </label>
+              <input
+                type="url"
+                placeholder="https://www.youtube.com/watch?v=..."
+                value={youtubeUrl}
+                disabled={busy}
+                onChange={(e) => setYoutubeUrl(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") fetchFromYouTube();
+                }}
+                className="block w-full px-3 py-2 rounded-lg border border-slate-200 text-sm text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-900/30 disabled:opacity-50"
+              />
+            </div>
+
+            <IntervalInput
+              value={intervalSecs}
+              disabled={busy}
+              onChange={setIntervalSecs}
+            />
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-end">
+            <div className="md:col-span-2">
+              <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+                Select MP4 file
+              </label>
+              <input
+                type="file"
+                accept="video/*,.mkv"
+                disabled={busy}
+                className="block w-full text-sm text-slate-500 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-slate-100 file:text-slate-700 hover:file:bg-slate-200 disabled:opacity-50 cursor-pointer"
+                onChange={(e) => {
+                  const f = e.target.files?.[0] ?? null;
+                  screenshots.forEach((s) => URL.revokeObjectURL(s.url));
+                  setScreenshots([]);
+                  setElapsed(null);
+                  setDuration(null);
+                  setError("");
+                  setProgress(0);
+                  setUploadProgress(0);
+                  setUploadDone(false);
+                  setFile(f);
+                }}
+              />
+              {file && (
+                <p className="mt-2 text-xs text-slate-400">
+                  {file.name}&nbsp;·&nbsp;
+                  {(file.size / (1024 * 1024)).toFixed(1)} MB
+                </p>
+              )}
+            </div>
+
+            <IntervalInput
+              value={intervalSecs}
+              disabled={busy}
+              onChange={setIntervalSecs}
+            />
+          </div>
+        )}
+
         {/* Buttons */}
         <div className="mt-5 flex flex-wrap gap-3 items-center">
-          <button
-            onClick={extract}
-            disabled={!file || running || uploading}
-            className="px-5 py-2.5 rounded-xl bg-[#1e3a5f] text-white text-sm font-bold disabled:opacity-40 hover:bg-[#152a47] transition-colors"
-          >
-            {running ? "Extracting..." : "Extract Screenshots"}
-          </button>
-
-          {running && (
-            <button
-              onClick={cancel}
-              className="px-5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-600 hover:bg-slate-50"
-            >
-              Cancel
-            </button>
-          )}
-
-          {!running && screenshots.length > 0 && (
+          {source === "youtube" ? (
             <>
               <button
-                onClick={downloadZip}
-                disabled={uploading}
-                className="px-5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+                onClick={fetchFromYouTube}
+                disabled={!youtubeUrl.trim() || busy}
+                className="px-5 py-2.5 rounded-xl bg-[#1e3a5f] text-white text-sm font-bold disabled:opacity-40 hover:bg-[#152a47] transition-colors"
               >
-                Download ZIP
+                {ytRunning ? "Fetching from YouTube..." : "Fetch Screenshots"}
               </button>
 
+              {ytDone && (
+                <>
+                  <button
+                    onClick={reset}
+                    disabled={busy}
+                    className="px-5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+                  >
+                    Reset
+                  </button>
+                  <button
+                    onClick={() => onComplete([])}
+                    className="ml-auto px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-bold hover:bg-emerald-700 transition-colors"
+                  >
+                    Continue to Step 2 ✓
+                  </button>
+                </>
+              )}
+            </>
+          ) : (
+            <>
               <button
-                onClick={reset}
-                disabled={uploading}
-                className="px-5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+                onClick={extract}
+                disabled={!file || busy}
+                className="px-5 py-2.5 rounded-xl bg-[#1e3a5f] text-white text-sm font-bold disabled:opacity-40 hover:bg-[#152a47] transition-colors"
               >
-                Reset
+                {running ? "Extracting..." : "Extract Screenshots"}
               </button>
 
-              {!uploadDone ? (
+              {running && (
                 <button
-                  onClick={() => uploadToBackend(screenshots)}
-                  disabled={uploading}
-                  className="ml-auto px-5 py-2.5 rounded-xl bg-[#1e3a5f] text-white text-sm font-bold hover:bg-[#152a47] transition-colors disabled:opacity-40"
+                  onClick={cancel}
+                  className="px-5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-600 hover:bg-slate-50"
                 >
-                  {uploading ? "Uploading..." : "Proceed to Step 2 →"}
+                  Cancel
                 </button>
-              ) : (
-                <button
-                  onClick={() => onComplete(screenshots)}
-                  className="ml-auto px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-bold hover:bg-emerald-700 transition-colors"
-                >
-                  Continue to Step 2 ✓
-                </button>
+              )}
+
+              {!running && screenshots.length > 0 && (
+                <>
+                  <button
+                    onClick={downloadZip}
+                    disabled={uploading}
+                    className="px-5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+                  >
+                    Download ZIP
+                  </button>
+
+                  <button
+                    onClick={reset}
+                    disabled={uploading}
+                    className="px-5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-600 hover:bg-slate-50 disabled:opacity-40"
+                  >
+                    Reset
+                  </button>
+
+                  {!uploadDone ? (
+                    <button
+                      onClick={() => uploadToBackend(screenshots)}
+                      disabled={uploading}
+                      className="ml-auto px-5 py-2.5 rounded-xl bg-[#1e3a5f] text-white text-sm font-bold hover:bg-[#152a47] transition-colors disabled:opacity-40"
+                    >
+                      {uploading ? "Uploading..." : "Proceed to Step 2 →"}
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => onComplete(screenshots)}
+                      className="ml-auto px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-bold hover:bg-emerald-700 transition-colors"
+                    >
+                      Continue to Step 2 ✓
+                    </button>
+                  )}
+                </>
               )}
             </>
           )}
@@ -387,7 +549,7 @@ export default function StepImport({
         {/* Progress indicators */}
         <div className="mt-5 space-y-3" aria-live="polite">
 
-          {/* Extraction bar */}
+          {/* Extraction / job bar */}
           <div>
             <div className="flex justify-between text-xs text-slate-500 mb-1.5">
               <span>{status}</span>
@@ -401,14 +563,12 @@ export default function StepImport({
             </div>
           </div>
 
-          {/* Upload bar */}
-          {(uploading || uploadDone) && (
+          {/* Upload bar (file mode) */}
+          {source === "file" && (uploading || uploadDone) && (
             <div>
               <div className="flex justify-between text-xs text-slate-500 mb-1.5">
                 <span>
-                  {uploadDone
-                    ? `✓ Screenshots saved to backend`
-                    : `Uploading to backend...`}
+                  {uploadDone ? `✓ Screenshots saved to backend` : `Uploading to backend...`}
                 </span>
                 <span className="font-mono font-bold">{uploadProgress}%</span>
               </div>
@@ -423,35 +583,35 @@ export default function StepImport({
             </div>
           )}
 
-          {duration !== null && (
+          {source === "file" && duration !== null && (
             <div className="flex gap-4 text-xs text-slate-400">
               <span>Duration: {timeLabel(duration)}</span>
-              <span>
-                Target frames: {Math.ceil(duration / intervalSecs)}
-              </span>
+              <span>Target frames: {Math.ceil(duration / intervalSecs)}</span>
             </div>
           )}
 
-          {elapsed !== null && (
+          {source === "file" && elapsed !== null && (
             <p className="text-xs font-semibold text-emerald-600">
               ✓ Extracted in {elapsed.toFixed(1)}s
             </p>
           )}
 
-          {error && (
-            <p className="text-xs text-rose-600 font-medium">⚠ {error}</p>
+          {source === "youtube" && ytDone && (
+            <p className="text-xs font-semibold text-emerald-600">
+              ✓ {ytCount} frames sampled every {intervalSecs}s and saved on the backend
+            </p>
           )}
+
+          {error && <p className="text-xs text-rose-600 font-medium">⚠ {error}</p>}
         </div>
       </div>
 
-      {/* Thumbnail grid */}
-      {screenshots.length > 0 && (
+      {/* Thumbnail grid (file mode) */}
+      {source === "file" && screenshots.length > 0 && (
         <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
           <div className="flex items-center justify-between mb-4">
             <div>
-              <h3 className="text-sm font-bold text-slate-700">
-                Extracted Screenshots
-              </h3>
+              <h3 className="text-sm font-bold text-slate-700">Extracted Screenshots</h3>
               <p className="text-xs text-slate-400 mt-0.5">
                 {screenshots.length} images · click any to download individually
               </p>
@@ -485,6 +645,37 @@ export default function StepImport({
         </div>
       )}
 
+    </div>
+  );
+}
+
+function IntervalInput({
+  value,
+  disabled,
+  onChange,
+}: {
+  value: number;
+  disabled: boolean;
+  onChange: (v: number) => void;
+}) {
+  return (
+    <div>
+      <label className="block text-sm font-semibold text-slate-700 mb-1.5">
+        Interval (seconds)
+      </label>
+      <div className="flex items-center gap-2">
+        <input
+          type="number"
+          min={MIN_INTERVAL_SECS}
+          max={MAX_INTERVAL_SECS}
+          step={0.5}
+          value={value}
+          disabled={disabled}
+          onChange={(e) => onChange(clampInterval(Number(e.target.value)))}
+          className="w-24 px-3 py-2 rounded-lg border border-slate-200 text-sm font-mono font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-900/30 disabled:opacity-50"
+        />
+        <span className="text-xs text-slate-400">default {DEFAULT_INTERVAL_SECS}s</span>
+      </div>
     </div>
   );
 }

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ScreenshotResult } from "./StepImport";
 import { StepStatus } from "./ChevronNav";
+import { API_BASE, describeError } from "./backendError";
 
 interface StepProcessProps {
   screenshots: ScreenshotResult[];
@@ -42,7 +43,7 @@ interface Job {
 
 type SubStep = "A" | "B" | "C";
 
-const API = "http://localhost:8000";
+const API = API_BASE;
 const POLL_MS  = 2000;
 
 function isComplete(q: Question): boolean {
@@ -100,6 +101,8 @@ export default function StepProcess({
       const res  = await fetch(`${API}/api/screenshots`);
       const data = await res.json();
       setBackendFiles(data.screenshots ?? []);
+      // Frames already on the backend (e.g. from a YouTube import) count as Step 1 done
+      if ((data.screenshots ?? []).length > 0) setUploadDone(true);
     } catch {
       // non-fatal
     }
@@ -128,7 +131,7 @@ export default function StepProcess({
       await fetchBackendFiles();
       setUploadDone(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Upload failed.");
+      setError(describeError(err, "Upload failed."));
     } finally {
       setUploading(false);
     }
@@ -162,7 +165,7 @@ export default function StepProcess({
       const data = await res.json();
       pollOcr(data.job_id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "OCR failed to start.");
+      setError(describeError(err, "OCR failed to start."));
       setOcrRunning(false);
     }
   }
@@ -213,7 +216,7 @@ export default function StepProcess({
       const data = await res.json();
       pollAi(data.job_id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "AI processing failed.");
+      setError(describeError(err, "AI processing failed."));
       setAiRunning(false);
       onStatusChange("error");
     }
@@ -277,7 +280,7 @@ export default function StepProcess({
       await fetchQuestions();
       onStatusChange("done");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "CSV upload failed.");
+      setError(describeError(err, "CSV upload failed."));
     }
   }
 

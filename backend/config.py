@@ -1,6 +1,7 @@
 """Shared configuration for the CertLingo backend."""
 
 import os
+import re
 from pathlib import Path
 from dotenv import load_dotenv
 
@@ -26,6 +27,14 @@ SQL_TRUST_SERVER_CERTIFICATE = "yes"
 # ── Tesseract ──────────────────────────────────────────────
 TESSERACT_CMD = os.getenv("TESSERACT_CMD", r"C:\Program Files\Tesseract-OCR\tesseract.exe")
 OCR_LANGUAGE  = "eng"
+
+# ── ffmpeg (used for YouTube frame sampling) ───────────────
+FFMPEG_CMD = os.getenv("FFMPEG_CMD", "")  # blank = find ffmpeg on PATH
+
+# ── Questions table (Supabase / Postgres) ──────────────────
+QUESTIONS_TABLE = os.getenv("QUESTIONS_TABLE", "questions_combined")
+if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", QUESTIONS_TABLE):
+    raise ValueError(f"QUESTIONS_TABLE must be a plain table name, got {QUESTIONS_TABLE!r}")
 
 # ── Gemini ─────────────────────────────────────────────────
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")

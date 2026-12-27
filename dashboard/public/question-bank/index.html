@@ -17,6 +17,15 @@
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
   
   <script>
+    // ── Supabase: the page reads questions straight from the database ──
+    // Supabase dashboard → Project Settings → API.
+    // The anon key is public by design; the RLS policy only allows SELECT.
+    window.SUPABASE_URL      = "https://YOUR-PROJECT-REF.supabase.co";
+    window.SUPABASE_ANON_KEY = "YOUR-ANON-KEY";
+    window.SUPABASE_TABLE    = "questions_combined"; // the table the backend loads into
+  </script>
+
+  <script>
     tailwind.config = {
       theme: {
         extend: {
@@ -374,6 +383,7 @@
                 provider: 'AWS',
                 title: 'AWS Certified Solutions Architect – Associate',
                 code: 'SAA-C03',
+                category: 'AWS-SAA-C03',   // must match `category` column in DB
                 totalQuestions: 50,
                 iconClass: 'fa-brands fa-aws text-amber-400',
                 borderColor: 'border-amber-500/30',
@@ -384,6 +394,7 @@
                 provider: 'Azure',
                 title: 'Microsoft Certified: Azure Data Engineer / Fabric',
                 code: 'DP-600',
+                category: 'DP-600',         // must match `category` column in DB
                 totalQuestions: 50,
                 iconClass: 'fa-brands fa-microsoft text-sky-400',
                 borderColor: 'border-sky-500/30',
@@ -394,175 +405,13 @@
                 provider: 'GCP',
                 title: 'Google Cloud Certified: Associate Cloud Engineer',
                 code: 'GCP-ACE',
+                category: 'GCP-ACE',        // must match `category` column in DB
                 totalQuestions: 50,
                 iconClass: 'fa-brands fa-google text-emerald-400',
                 borderColor: 'border-emerald-500/30',
                 description: 'Deploying applications, monitoring operations, managing enterprise GKE clusters, and Cloud IAM.'
             }
         ];
-
-        // 50 Question Generators per provider
-        function generateAWSQuestions() {
-            const templates = [
-                {
-                    q: "A company requires an S3 storage tier for data accessed infrequently but needing immediate millisecond retrieval times when requested. Which option fits best?",
-                    opts: ["S3 Standard-IA", "S3 Glacier Flexible Retrieval", "S3 One Zone-IA", "S3 Glacier Deep Archive"],
-                    ans: 0,
-                    exp: "S3 Standard-IA provides millisecond access for infrequently accessed data while offering lower storage costs than S3 Standard."
-                },
-                {
-                    q: "Which AWS network component allows EC2 instances in a private subnet to establish outbound connections to the internet without allowing external inbound traffic?",
-                    opts: ["Internet Gateway", "NAT Gateway", "Egress-Only Internet Gateway", "VPC Endpoint Service"],
-                    ans: 1,
-                    exp: "A NAT Gateway enables instances in private subnets to connect outbound to the internet while preventing external services from initiating direct inbound connections."
-                },
-                {
-                    q: "An application requires serverless execution of code triggered directly by object uploads to an S3 bucket without managing servers. Which service fits?",
-                    opts: ["AWS Batch", "Amazon EC2 Auto Scaling", "AWS Lambda", "AWS Fargate"],
-                    ans: 2,
-                    exp: "AWS Lambda executes code serverlessly in reaction to event triggers like S3 ObjectCreated notifications."
-                },
-                {
-                    q: "You need a managed, elastic NFS file system that can be concurrently mounted on hundreds of Linux EC2 instances across multiple Availability Zones. What to select?",
-                    opts: ["Amazon EBS", "Amazon S3", "Amazon EFS", "AWS Storage Gateway"],
-                    ans: 2,
-                    exp: "Amazon EFS provides a scalable shared NFS file system designed for Linux workloads across multiple AZs."
-                },
-                {
-                    q: "A solutions architect needs high availability with automated failover for a relational database across multiple Availability Zones. What should be chosen?",
-                    opts: ["Amazon DynamoDB Global Tables", "Amazon Aurora Multi-AZ", "Amazon Redshift Cluster", "Amazon ElastiCache Redis"],
-                    ans: 1,
-                    exp: "Amazon Aurora Multi-AZ deployments provide automatic failover, continuous backup, and replication across 3 AZs."
-                }
-            ];
-
-            const topics = [
-                "Compute & EC2", "VPC Networking", "Storage & S3 Tiers", "IAM & KMS Security", "Database & Aurora",
-                "SQS & Decoupling", "CloudFront CDN", "Route 53 Routing", "Serverless Lambda", "Systems Manager"
-            ];
-
-            const list = [];
-            for (let i = 0; i < 50; i++) {
-                const base = templates[i % templates.length];
-                const topic = topics[i % topics.length];
-                list.push({
-                    id: `aws-${i + 1}`,
-                    question: `[Q${i + 1} • ${topic}] ${base.q}`,
-                    options: [...base.opts],
-                    correctIndex: base.ans,
-                    explanation: base.exp
-                });
-            }
-            return list;
-        }
-
-        function generateAzureQuestions() {
-            const templates = [
-                {
-                    q: "In a Microsoft Fabric lakehouse, which standardized table format is natively supported for high-performance open analytics across all engines?",
-                    opts: ["Delta Lake (Parquet)", "ORC Format", "Avro Format", "JSON Files"],
-                    ans: 0,
-                    exp: "Microsoft Fabric standardizes on Delta Lake (Parquet) to enable unified ACID transactions and interoperability across OneLake."
-                },
-                {
-                    q: "Which Microsoft Fabric item exposes Lakehouse Delta tables for querying using T-SQL without configuring dedicated SQL pool compute?",
-                    opts: ["SQL Analytics Endpoint", "Spark Cluster", "KQL Database", "Eventstream"],
-                    ans: 0,
-                    exp: "The SQL Analytics Endpoint automatically exposes Lakehouse Delta tables for serverless T-SQL querying."
-                },
-                {
-                    q: "How does Microsoft Fabric allow access to data across workspaces or ADLS Gen2 without copying or moving physical data?",
-                    opts: ["OneLake Shortcuts", "Data Factory Pipelines", "Azure Blob Copy", "Dataflows Gen2"],
-                    ans: 0,
-                    exp: "OneLake Shortcuts virtualize data across workspaces and external cloud sources without duplicating storage."
-                },
-                {
-                    q: "An analytics team needs real-time, low-latency streaming ingestion and log querying in Fabric. Which feature should be used?",
-                    opts: ["Eventhouse and KQL Querysets", "Dataflow Gen2", "Synapse Data Warehouse", "Power BI Import Mode"],
-                    ans: 0,
-                    exp: "Eventhouse and KQL databases are purpose-built for high-speed streaming ingestion and sub-second log analytics."
-                },
-                {
-                    q: "Which Power BI semantic model storage mode provides sub-second query performance directly over OneLake Delta files without importing data?",
-                    opts: ["Direct Lake Mode", "Import Mode", "DirectQuery Mode", "Dual Mode"],
-                    ans: 0,
-                    exp: "Direct Lake mode reads Delta Parquet files directly from OneLake without requiring data import or slow translation layers."
-                }
-            ];
-
-            const topics = [
-                "OneLake Storage", "Data Factory Ingestion", "Delta Lake Analytics", "Direct Lake Power BI",
-                "Real-Time Intelligence", "Semantic Modeling", "Fabric Security & RLS", "Notebook Job Orchestration"
-            ];
-
-            const list = [];
-            for (let i = 0; i < 50; i++) {
-                const base = templates[i % templates.length];
-                const topic = topics[i % topics.length];
-                list.push({
-                    id: `azure-${i + 1}`,
-                    question: `[Q${i + 1} • ${topic}] ${base.q}`,
-                    options: [...base.opts],
-                    correctIndex: base.ans,
-                    explanation: base.exp
-                });
-            }
-            return list;
-        }
-
-        function generateGCPQuestions() {
-            const templates = [
-                {
-                    q: "A company needs to deploy a containerized web application on GCP with automatic horizontal scaling down to zero when idle. Which service is best?",
-                    opts: ["Cloud Run", "Compute Engine", "Google Kubernetes Engine (GKE)", "Cloud Functions"],
-                    ans: 0,
-                    exp: "Cloud Run is a fully managed serverless platform that automatically scales containerized applications up or down to zero."
-                },
-                {
-                    q: "Which GCP IAM resource binding level grants access across all projects, resources, and billing accounts within an enterprise?",
-                    opts: ["Organization Level", "Folder Level", "Project Level", "Resource Level"],
-                    ans: 0,
-                    exp: "IAM policies applied at the Organization level inherit down to all folders, projects, and underlying resources."
-                },
-                {
-                    q: "You need object storage on GCP for backing up data that must be retained for at least 1 year and accessed less than once a year. Which class to select?",
-                    opts: ["Archive Storage", "Coldline Storage", "Nearline Storage", "Standard Storage"],
-                    ans: 0,
-                    exp: "Archive Storage is the lowest-cost storage class designed for data archiving, online backup, and disaster recovery."
-                },
-                {
-                    q: "Which Google Cloud managed database service provides fully managed relational SQL with global scale and strong consistency?",
-                    opts: ["Cloud Spanner", "Cloud SQL", "Bigtable", "Firestore"],
-                    ans: 0,
-                    exp: "Cloud Spanner is Google's fully managed relational database that offers enterprise-grade availability and global scale."
-                },
-                {
-                    q: "You want to configure private communication between a Compute Engine instance in a VPC and a Google Cloud Storage bucket. What feature should you enable?",
-                    opts: ["Private Google Access", "Cloud NAT", "VPC Network Peering", "External IP Forwarding"],
-                    ans: 0,
-                    exp: "Private Google Access allows VM instances in a VPC without external IP addresses to reach Google API endpoints like GCS privately."
-                }
-            ];
-
-            const topics = [
-                "GKE Containers", "Cloud Run Serverless", "Cloud Storage & IAM", "Cloud Spanner & SQL",
-                "VPC & Private Google Access", "BigQuery Analytics", "Cloud Pub/Sub Messaging", "Cloud Logging & Monitoring"
-            ];
-
-            const list = [];
-            for (let i = 0; i < 50; i++) {
-                const base = templates[i % templates.length];
-                const topic = topics[i % topics.length];
-                list.push({
-                    id: `gcp-${i + 1}`,
-                    question: `[Q${i + 1} • ${topic}] ${base.q}`,
-                    options: [...base.opts],
-                    correctIndex: base.ans,
-                    explanation: base.exp
-                });
-            }
-            return list;
-        }
 
         // App State Controller
         class CertLingoApp {
@@ -681,13 +530,13 @@
                 document.getElementById('q-options').innerHTML = '';
 
                 try {
-                    this.questions = await this.loadQuestionsFromDB(this.currentExam.provider);
+                    this.questions = await this.loadQuestionsFromDB(this.currentExam.category);
                 } catch (err) {
-                    console.warn('DB load failed, falling back to generated questions:', err);
-                    // Fallback to generated questions if backend is offline
-                    if (examId === 'aws-saa')       this.questions = generateAWSQuestions();
-                    else if (examId === 'azure-dp600') this.questions = generateAzureQuestions();
-                    else                               this.questions = generateGCPQuestions();
+                    console.error('Question load failed:', err);
+                    this.stopTimer();
+                    document.getElementById('q-text').innerText = `Could not load questions: ${err.message}`;
+                    document.getElementById('q-options').innerHTML = '';
+                    return;
                 }
 
                 // Shuffle questions so each launch is a different order
@@ -702,35 +551,52 @@
                 this.loadQuestion(0);
             }
 
-            async loadQuestionsFromDB(provider) {
-                const API = 'http://localhost:8000';
-                const res  = await fetch(`${API}/api/questions?limit=200`);
-                if (!res.ok) throw new Error(`API error ${res.status}`);
-                const data = await res.json();
-
-                if (!data.questions || data.questions.length === 0) {
-                    throw new Error('No questions in database');
+            async loadQuestionsFromDB(category) {
+                const url = window.SUPABASE_URL;
+                const key = window.SUPABASE_ANON_KEY;
+                const table = window.SUPABASE_TABLE || 'questions_combined';
+                if (!url || !key || url.includes('YOUR-PROJECT') || key.includes('YOUR-ANON')) {
+                    throw new Error('Supabase is not configured. Set SUPABASE_URL and SUPABASE_ANON_KEY at the top of index.html.');
                 }
 
-                // Map DB schema → quiz format
-                return data.questions.map((q, i) => {
-                    const opts = [q.option_A, q.option_B, q.option_C, q.option_D]
-                        .filter(Boolean);
+                // Column names may be quoted/capitalised (option_A) or lowercase (option_a),
+                // so read whichever spelling the table uses.
+                const field = (q, name) => {
+                    const v = q[name] ?? q[name.toLowerCase()];
+                    return v == null ? '' : String(v).trim();
+                };
+                const LETTERS = ['A', 'B', 'C', 'D'];
 
-                    // Find which index is the correct option (A=0, B=1, C=2, D=3)
-                    const correctLetter = (q.correct_option || '').trim().toUpperCase().replace('OPTION_', '');
-                    const correctIndex  = ['A','B','C','D'].indexOf(correctLetter);
+                const params = new URLSearchParams({ select: '*', limit: '200' });
+                if (category) params.set('category', `eq.${category}`);
 
-                    // Pick the explanation for the correct option
-                    const expKey = `explanation_option_${correctLetter}`;
-                    const explanation = q[expKey] || q.explanation_option_A || '';
+                const res = await fetch(`${url}/rest/v1/${table}?${params}`, {
+                    headers: { apikey: key, Authorization: `Bearer ${key}` },
+                    signal: AbortSignal.timeout(12000),
+                });
+                if (!res.ok) {
+                    const body = await res.text().catch(() => '');
+                    throw new Error(`Supabase returned ${res.status}${body ? ': ' + body.slice(0, 200) : ''}`);
+                }
 
+                const rows = await res.json();
+                const usable = rows.filter(q =>
+                    field(q, 'question_text') &&
+                    LETTERS.every(l => field(q, `option_${l}`)) &&
+                    LETTERS.includes(field(q, 'correct_option').toUpperCase())
+                );
+                if (usable.length === 0) {
+                    throw new Error(`No complete questions found${category ? ' for ' + category : ''} in table "${table}".`);
+                }
+
+                return usable.map((q, i) => {
+                    const correctLetter = field(q, 'correct_option').toUpperCase();
                     return {
-                        id:           `db-${q.id}`,
-                        question:     `[Q${q.question_number || i+1}] ${q.question_text}`,
-                        options:      opts,
-                        correctIndex: correctIndex >= 0 ? correctIndex : 0,
-                        explanation:  explanation,
+                        id:           `db-${q.id ?? i}`,
+                        question:     `[Q${field(q, 'question_number') || i + 1}] ${field(q, 'question_text')}`,
+                        options:      LETTERS.map(l => field(q, `option_${l}`)),
+                        correctIndex: LETTERS.indexOf(correctLetter),
+                        explanation:  field(q, `explanation_option_${correctLetter}`),
                     };
                 });
             }
