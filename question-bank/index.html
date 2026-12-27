@@ -593,7 +593,7 @@
                     const correctLetter = field(q, 'correct_option').toUpperCase();
                     return {
                         id:           `db-${q.id ?? i}`,
-                        question:     `[Q${field(q, 'question_number') || i + 1}] ${field(q, 'question_text')}`,
+                        question:     `[Q${field(q, 'question') || i + 1}] ${field(q, 'question_text')}`,
                         options:      LETTERS.map(l => field(q, `option_${l}`)),
                         correctIndex: LETTERS.indexOf(correctLetter),
                         explanation:  field(q, `explanation_option_${correctLetter}`),
