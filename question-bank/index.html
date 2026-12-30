@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>CertLingo - Master IT & Cloud Certifications in 50 Questions</title>
+  <title>CertLingo - Master IT & Cloud Certifications in 15 Questions</title>
   
   <link rel="icon" type="image/png" href="images/ninja-reading-favicon.png">
   <link rel="apple-touch-icon" href="images/ninja-reading-apple-touch-icon.png">
@@ -133,7 +133,7 @@
                     </div>
                     
                     <h2 class="text-3xl md:text-5xl font-extrabold text-white tracking-tight leading-tight">
-                        CertLingo — Learn and pass your IT & Cloud exams within <span class="text-transparent bg-clip-text bg-gradient-to-r from-amber-400 via-amber-200 to-indigo-300">50 questions</span>.
+                        CertLingo — Learn and pass your IT & Cloud exams within <span class="text-transparent bg-clip-text bg-gradient-to-r from-amber-400 via-amber-200 to-indigo-300">15 questions</span>.
                     </h2>
                     
                     <p class="text-base md:text-lg text-zinc-300 leading-relaxed max-w-2xl">
@@ -155,7 +155,7 @@
                             <i class="fa-solid fa-circle-check text-base"></i>
                         </div>
                         <div>
-                            <p class="text-sm font-bold text-white">50 Questions</p>
+                            <p class="text-sm font-bold text-white">15 Questions</p>
                             <p class="text-xs text-zinc-400">Targeted Per Module</p>
                         </div>
                     </div>
@@ -188,7 +188,7 @@
                             <span>Available Certification Quizzes</span>
                             
                         </h3>
-                        <p class="text-sm text-zinc-400 mt-1">Select a quiz to start your 50-question practice test immediately</p>
+                        <p class="text-sm text-zinc-400 mt-1">Select a quiz to start your 15-question practice test immediately</p>
                     </div>
 
                     <!-- Category Filter Tabs -->
@@ -227,7 +227,7 @@
                 
                 <div class="flex-1 space-y-1 max-w-md">
                     <div class="flex justify-between text-xs font-bold text-zinc-300 px-0.5">
-                        <span id="quiz-progress-text" class="text-amber-400">Question 1 of 50</span>
+                        <span id="quiz-progress-text" class="text-amber-400">Question 1 of 15</span>
                         <span id="quiz-score-text" class="text-zinc-400">Score: 0%</span>
                     </div>
                     <div class="w-full h-2.5 bg-surface-300 rounded-full overflow-hidden p-0.5 border border-surface-border">
@@ -308,7 +308,7 @@
                 <div class="grid grid-cols-2 gap-4 pt-4 border-t border-surface-border text-left">
                     <div class="bg-surface-300 p-3.5 rounded-xl border border-surface-border">
                         <p class="text-xs text-zinc-400 font-medium">Correct Answers</p>
-                        <p class="text-base font-bold text-emerald-400 mt-0.5" id="result-correct-count">0 / 50</p>
+                        <p class="text-base font-bold text-emerald-400 mt-0.5" id="result-correct-count">0 / 15</p>
                     </div>
                     <div class="bg-surface-300 p-3.5 rounded-xl border border-surface-border">
                         <p class="text-xs text-zinc-400 font-medium">Time Elapsed</p>
@@ -388,7 +388,7 @@
                 title: 'AWS Certified Solutions Architect – Associate',
                 code: 'SAA-C03',
                 category: 'AWS-SAA-C03',   // must match `category` column in DB
-                totalQuestions: 50,
+                totalQuestions: 15,
                 iconClass: 'fa-brands fa-aws text-amber-400',
                 borderColor: 'border-amber-500/30',
                 description: 'Resilient architectures, high performance compute, S3 storage tiers, and VPC networking.'
@@ -399,7 +399,7 @@
                 title: 'Microsoft Certified: Azure Fabric Data Engineer',
                 code: 'DP-700',
                 category: 'DP-700',         // must match `category` column in DB
-                totalQuestions: 50,
+                totalQuestions: 15,
                 iconClass: 'fa-brands fa-microsoft text-sky-400',
                 borderColor: 'border-sky-500/30',
                 description: 'Enterprise data analytics solutions, OneLake, Delta Parquet tables, and Fabric analytics endpoints.'
@@ -410,7 +410,7 @@
                 title: 'Google Cloud Certified: Associate Cloud Engineer',
                 code: 'GCP-ACE',
                 category: 'GCP-ACE',        // must match `category` column in DB
-                totalQuestions: 50,
+                totalQuestions: 15,
                 iconClass: 'fa-brands fa-google text-emerald-400',
                 borderColor: 'border-emerald-500/30',
                 description: 'Deploying applications, monitoring operations, managing enterprise GKE clusters, and Cloud IAM.'
@@ -548,8 +548,8 @@
                     const j = Math.floor(Math.random() * (i + 1));
                     [this.questions[i], this.questions[j]] = [this.questions[j], this.questions[i]];
                 }
-                // Cap at 50
-                if (this.questions.length > 50) this.questions = this.questions.slice(0, 50);
+                // Cap at 15
+                if (this.questions.length > 15) this.questions = this.questions.slice(0, 15);
 
                 this.userAnswers = new Array(this.questions.length).fill(null);
                 this.loadQuestion(0);
@@ -731,7 +731,7 @@
                     document.getElementById('result-icon').className = "fa-solid fa-trophy text-slate-950";
                 } else {
                     document.getElementById('result-title').innerText = "Keep Reviewing!";
-                    document.getElementById('result-subtitle').innerText = "Re-try the 50 questions to solidify your knowledge.";
+                    document.getElementById('result-subtitle').innerText = "Re-try the 15 questions to solidify your knowledge.";
                     document.getElementById('result-icon').className = "fa-solid fa-rotate-right text-slate-950";
                 }
 
